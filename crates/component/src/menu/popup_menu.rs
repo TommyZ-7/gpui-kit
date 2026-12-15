@@ -1145,15 +1145,54 @@ impl PopupMenu {
         self.pointer_last = None;
     }
 
-    fn clear_safe_triangle_in_chain(&mut self, cx: &mut Context<Self>) {
+    fn clear_safe_triangle_children(
+        &mut self,
+        skip: Option<gpui::EntityId>,
+        cx: &mut Context<Self>,
+    ) {
+        let children: Vec<Entity<PopupMenu>> = self
+            .menu_items
+            .iter()
+            .filter_map(|item| match item {
+                PopupMenuItem::Submenu { menu, .. } => Some(menu.clone()),
+                _ => None,
+            })
+            .collect();
+        for child in children {
+            if skip == Some(child.entity_id()) {
+                continue;
+            }
+            child.update(cx, |child, cx| child.clear_safe_triangle_tree(None, cx));
+        }
+    }
+
+    fn clear_safe_triangle_tree(&mut self, skip: Option<gpui::EntityId>, cx: &mut Context<Self>) {
         self.clear_safe_triangle();
+        self.clear_safe_triangle_children(skip, cx);
+    }
+
+    fn clear_safe_triangle_in_ancestors(
+        &mut self,
+        skip_child: gpui::EntityId,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(parent) = self
             .parent_menu
             .as_ref()
             .and_then(|parent| parent.upgrade())
         {
-            parent.update(cx, |parent, cx| parent.clear_safe_triangle_in_chain(cx));
+            parent.update(cx, |parent, cx| {
+                let parent_id = cx.entity().entity_id();
+                parent.clear_safe_triangle_tree(Some(skip_child), cx);
+                parent.clear_safe_triangle_in_ancestors(parent_id, cx);
+            });
         }
+    }
+
+    fn clear_safe_triangle_in_chain(&mut self, cx: &mut Context<Self>) {
+        let self_id = cx.entity().entity_id();
+        self.clear_safe_triangle_tree(None, cx);
+        self.clear_safe_triangle_in_ancestors(self_id, cx);
     }
 
     fn schedule_deferred_hover(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -1199,14 +1238,19 @@ impl PopupMenu {
         cx: &mut Context<Self>,
     ) {
         let cursor = event.position;
-        if self.parent_menu.is_some()
-            && let Some(parent) = self
-                .parent_menu
-                .as_ref()
-                .and_then(|parent| parent.upgrade())
+        if let Some(parent) = self
+            .parent_menu
+            .as_ref()
+            .and_then(|parent| parent.upgrade())
         {
-            // Entering a submenu clears the parent's deferred hover.
-            parent.update(cx, |parent, cx| parent.clear_safe_triangle_in_chain(cx));
+            // Entering a submenu clears its parent's deferred hover without
+            // touching this menu, which is currently being updated.
+            let self_id = cx.entity().entity_id();
+            parent.update(cx, |parent, cx| {
+                let parent_id = cx.entity().entity_id();
+                parent.clear_safe_triangle_tree(Some(self_id), cx);
+                parent.clear_safe_triangle_in_ancestors(parent_id, cx);
+            });
         }
         self.record_pointer_position(cursor);
 
@@ -1474,7 +1518,16 @@ impl PopupMenu {
     ///
     /// The submenu is closed together with its parent, same as macOS menus.
     fn dismiss(&mut self, _: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
-        self.clear_safe_triangle_in_chain(cx);
+        self.dismiss_with_skip(None, window, cx);
+    }
+
+    fn dismiss_with_skip(
+        &mut self,
+        skip_child: Option<gpui::EntityId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.clear_safe_triangle_tree(skip_child, cx);
         self.selected_index = None;
         cx.emit(DismissEvent);
 
@@ -1497,9 +1550,11 @@ impl PopupMenu {
             return;
         };
 
-        // Dismiss parent menu, when this menu is dismissed
+        // Dismiss parent menu, when this menu is dismissed. Skip this menu's
+        // subtree because it is still being updated.
+        let self_id = cx.entity().entity_id();
         _ = parent_menu.update(cx, |view, cx| {
-            view.dismiss(&Cancel, window, cx);
+            view.dismiss_with_skip(Some(self_id), window, cx);
         });
     }
 
@@ -2407,10 +2462,13 @@ mod tests {
                         let menu = PopupMenu::build(window, cx, |menu, window, cx| {
                             menu.min_w(px(230.))
                                 .item(PopupMenuItem::new("About"))
-                                .submenu("Settings", window, cx, |menu, _, _| {
-                                    menu.item(PopupMenuItem::new("Info"))
-                                        .item(PopupMenuItem::new("More"))
-                                        .item(PopupMenuItem::new("Last"))
+                                .submenu("Settings", window, cx, |menu, window, cx| {
+                                    menu.submenu("Info", window, cx, |menu, _, _| {
+                                        menu.item(PopupMenuItem::new("Deep"))
+                                            .item(PopupMenuItem::new("Deeper"))
+                                    })
+                                    .item(PopupMenuItem::new("More"))
+                                    .item(PopupMenuItem::new("Last"))
                                 })
                                 .item(PopupMenuItem::new("Disabled").disabled(true))
                                 .item(PopupMenuItem::new("After"))
@@ -2765,6 +2823,61 @@ mod tests {
             None,
             "a disabled row must not leave the previous deferred row armed"
         );
+    }
+
+    #[gpui::test]
+    fn menu_safe_triangle_cleared_in_nested_submenu_by_ancestor_keyboard(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (menu, outer, cx) = open_submenu(cx, 540.);
+        outer.update(cx, |menu, cx| {
+            menu.selected_index = Some(0);
+            cx.notify();
+        });
+        for _ in 0..3 {
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+        }
+
+        let outer_row0 = parent_row_bounds(cx, &outer, 0);
+        move_mouse(cx, outer_row0.center());
+        let inner = outer
+            .read_with(cx, |menu, _| menu.active_submenu())
+            .expect("the inner submenu opens");
+        let outer_row1 = parent_row_bounds(cx, &outer, 1);
+        let outer_bounds = outer.read_with(cx, |menu, _| menu.bounds);
+        let inner_bounds = inner.read_with(cx, |menu, _| menu.bounds);
+        let target_x = if inner_bounds.center().x < outer_bounds.center().x {
+            outer_row1.left() + px(2.)
+        } else {
+            outer_row1.right() - px(2.)
+        };
+        let toward_inner = point(target_x, outer_row1.center().y);
+        move_mouse(cx, toward_inner);
+        assert_eq!(
+            outer.read_with(cx, |menu, _| menu.deferred_hover),
+            Some(1),
+            "hovering the next row arms the inner submenu's safe triangle"
+        );
+
+        let focus = menu.read_with(cx, |menu, _| menu.focus_handle.clone());
+        cx.update(|window, cx| focus.focus(window, cx));
+        cx.dispatch_action(SelectRight);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(outer.read_with(cx, |menu, _| menu.selected_index), Some(0));
+
+        advance_time(cx, 300);
+        outer.read_with(cx, |menu, _| {
+            assert_eq!(
+                menu.selected_index,
+                Some(0),
+                "ancestor keyboard input clears the descendant's deferred hover"
+            );
+            assert!(
+                menu.active_submenu().is_some(),
+                "the inner submenu stays open"
+            );
+        });
+        assert!(inner.read_with(cx, |menu, _| menu.parent_menu.is_some()));
     }
 
     #[gpui::test]

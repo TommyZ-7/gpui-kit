@@ -2412,6 +2412,7 @@ mod tests {
                                         .item(PopupMenuItem::new("More"))
                                         .item(PopupMenuItem::new("Last"))
                                 })
+                                .item(PopupMenuItem::new("Disabled").disabled(true))
                                 .item(PopupMenuItem::new("After"))
                                 .item(PopupMenuItem::new("End"))
                         });
@@ -2557,8 +2558,8 @@ mod tests {
         let row1 = parent_row_bounds(cx, &menu, 1);
         move_mouse(cx, row1.center());
 
-        let row2 = parent_row_bounds(cx, &menu, 2);
-        let toward_submenu = point(row2.right() - px(30.), row2.center().y);
+        let row2 = parent_row_bounds(cx, &menu, 3);
+        let toward_submenu = point(row2.right() - px(20.), row2.center().y);
         move_mouse(cx, toward_submenu);
 
         menu.read_with(cx, |menu, _| {
@@ -2580,14 +2581,14 @@ mod tests {
         let row1 = parent_row_bounds(cx, &menu, 1);
         move_mouse(cx, row1.center());
 
-        let row2 = parent_row_bounds(cx, &menu, 2);
+        let row2 = parent_row_bounds(cx, &menu, 3);
         let straight_down = point(row2.left() + px(10.), row2.center().y);
         move_mouse(cx, straight_down);
 
         menu.read_with(cx, |menu, _| {
             assert_eq!(
                 menu.selected_index,
-                Some(2),
+                Some(3),
                 "hover outside the safe triangle switches immediately"
             );
             assert!(menu.active_submenu().is_none());
@@ -2606,8 +2607,8 @@ mod tests {
         let row1 = parent_row_bounds(cx, &menu, 1);
         move_mouse(cx, row1.center());
 
-        let row2 = parent_row_bounds(cx, &menu, 2);
-        let toward_submenu = point(row2.right() - px(30.), row2.center().y);
+        let row2 = parent_row_bounds(cx, &menu, 3);
+        let toward_submenu = point(row2.right() - px(20.), row2.center().y);
         move_mouse(cx, toward_submenu);
         assert_eq!(menu.read_with(cx, |menu, _| menu.selected_index), Some(1));
 
@@ -2615,7 +2616,7 @@ mod tests {
         menu.read_with(cx, |menu, _| {
             assert_eq!(
                 menu.selected_index,
-                Some(2),
+                Some(3),
                 "stopping inside the triangle switches after the 300ms grace"
             );
             assert!(menu.active_submenu().is_none());
@@ -2628,13 +2629,13 @@ mod tests {
         let row1 = parent_row_bounds(cx, &menu, 1);
         move_mouse(cx, row1.center());
 
-        let row2 = parent_row_bounds(cx, &menu, 2);
-        let first = point(row2.right() - px(30.), row2.center().y);
+        let row2 = parent_row_bounds(cx, &menu, 3);
+        let first = point(row2.right() - px(20.), row2.center().y);
         move_mouse(cx, first);
         assert_eq!(menu.read_with(cx, |menu, _| menu.selected_index), Some(1));
 
         advance_time(cx, 200);
-        let second = point(row2.right() - px(22.), row2.center().y + px(4.));
+        let second = point(row2.right() - px(16.), row2.center().y - px(4.));
         move_mouse(cx, second);
         advance_time(cx, 200);
         assert_eq!(
@@ -2645,7 +2646,7 @@ mod tests {
         advance_time(cx, 100);
         assert_eq!(
             menu.read_with(cx, |menu, _| menu.selected_index),
-            Some(2),
+            Some(3),
             "the row switches once the pointer has stopped for 300ms"
         );
     }
@@ -2655,10 +2656,10 @@ mod tests {
         let (menu, submenu, cx) = open_submenu(cx, 540.);
         let row1 = parent_row_bounds(cx, &menu, 1);
         move_mouse(cx, row1.center());
-        let row2 = parent_row_bounds(cx, &menu, 2);
-        let toward_submenu = point(row2.right() - px(30.), row2.center().y);
+        let row2 = parent_row_bounds(cx, &menu, 3);
+        let toward_submenu = point(row2.right() - px(20.), row2.center().y);
         move_mouse(cx, toward_submenu);
-        assert_eq!(menu.read_with(cx, |menu, _| menu.deferred_hover), Some(2));
+        assert_eq!(menu.read_with(cx, |menu, _| menu.deferred_hover), Some(3));
 
         let submenu_bounds = submenu.read_with(cx, |menu, _| menu.bounds);
         move_mouse(
@@ -2681,10 +2682,10 @@ mod tests {
         let (menu, _submenu, cx) = open_submenu(cx, 540.);
         let row1 = parent_row_bounds(cx, &menu, 1);
         move_mouse(cx, row1.center());
-        let row2 = parent_row_bounds(cx, &menu, 2);
-        let toward_submenu = point(row2.right() - px(30.), row2.center().y);
+        let row2 = parent_row_bounds(cx, &menu, 3);
+        let toward_submenu = point(row2.right() - px(20.), row2.center().y);
         move_mouse(cx, toward_submenu);
-        assert_eq!(menu.read_with(cx, |menu, _| menu.deferred_hover), Some(2));
+        assert_eq!(menu.read_with(cx, |menu, _| menu.deferred_hover), Some(3));
 
         let focus = menu.read_with(cx, |menu, _| menu.focus_handle.clone());
         cx.update(|window, cx| focus.focus(window, cx));
@@ -2706,10 +2707,10 @@ mod tests {
         let (menu, _submenu, cx) = open_submenu(cx, 540.);
         let row1 = parent_row_bounds(cx, &menu, 1);
         move_mouse(cx, row1.center());
-        let row2 = parent_row_bounds(cx, &menu, 2);
-        let toward_submenu = point(row2.right() - px(30.), row2.center().y);
+        let row2 = parent_row_bounds(cx, &menu, 3);
+        let toward_submenu = point(row2.right() - px(20.), row2.center().y);
         move_mouse(cx, toward_submenu);
-        assert_eq!(menu.read_with(cx, |menu, _| menu.deferred_hover), Some(2));
+        assert_eq!(menu.read_with(cx, |menu, _| menu.deferred_hover), Some(3));
 
         cx.simulate_click(row1.center(), Default::default());
         cx.run_until_parked();
@@ -2731,14 +2732,39 @@ mod tests {
         assert_eq!(submenu.read_with(cx, |menu, _| menu.side), Side::Left);
         let row1 = parent_row_bounds(cx, &menu, 1);
         move_mouse(cx, row1.center());
-        let row2 = parent_row_bounds(cx, &menu, 2);
-        let toward_submenu = point(row2.left() + px(30.), row2.center().y);
+        let row2 = parent_row_bounds(cx, &menu, 3);
+        let toward_submenu = point(row2.left() + px(20.), row2.center().y);
         move_mouse(cx, toward_submenu);
 
         menu.read_with(cx, |menu, _| {
             assert_eq!(menu.selected_index, Some(1));
             assert!(menu.active_submenu().is_some());
         });
+    }
+
+    #[gpui::test]
+    fn menu_safe_triangle_cleared_by_unclickable_hover(cx: &mut gpui::TestAppContext) {
+        let (menu, _submenu, cx) = open_submenu(cx, 540.);
+        let row1 = parent_row_bounds(cx, &menu, 1);
+        move_mouse(cx, row1.center());
+        let row3 = parent_row_bounds(cx, &menu, 3);
+        let toward_submenu = point(row3.right() - px(20.), row3.center().y);
+        move_mouse(cx, toward_submenu);
+        assert_eq!(menu.read_with(cx, |menu, _| menu.deferred_hover), Some(3));
+
+        let disabled = parent_row_bounds(cx, &menu, 2);
+        let inside_triangle_on_disabled =
+            point(disabled.right() - px(8.), disabled.center().y + px(6.));
+        move_mouse(cx, inside_triangle_on_disabled);
+        assert_eq!(menu.read_with(cx, |menu, _| menu.deferred_hover), None);
+        assert_eq!(menu.read_with(cx, |menu, _| menu.selected_index), None);
+
+        advance_time(cx, 300);
+        assert_eq!(
+            menu.read_with(cx, |menu, _| menu.selected_index),
+            None,
+            "a disabled row must not leave the previous deferred row armed"
+        );
     }
 
     #[gpui::test]

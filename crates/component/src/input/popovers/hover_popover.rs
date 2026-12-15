@@ -11,7 +11,7 @@ use gpui_base::TestSupportExt as _;
 use crate::beyond_window::{ExtendBeyondWindow as _, beyond_window_area};
 use crate::{
     ActiveTheme as _, StyledExt, ThemeStyled as _,
-    input::{EditorState, popovers::render_markdown},
+    input::{EditorState, popovers::render_popover_text},
     scroll::ScrollableElement as _,
 };
 
@@ -61,7 +61,7 @@ impl Render for HoverPopover {
             "hover-popover",
             self.editor.clone(),
             self.symbol_range.clone(),
-            move |window, cx| render_markdown("message", contents.clone(), window, cx),
+            move |window, cx| render_popover_text("message", contents.clone(), window, cx),
         )
         .into_any_element()
     }

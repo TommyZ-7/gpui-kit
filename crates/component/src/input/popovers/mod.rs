@@ -26,7 +26,7 @@ use crate::ThemeStyled as _;
 use crate::text::{TextView, TextViewStyle};
 
 #[cfg(feature = "rich-text")]
-pub(super) fn render_markdown(
+pub(super) fn render_popover_text(
     id: impl Into<ElementId>,
     markdown: impl Into<SharedString>,
     _: &mut Window,
@@ -74,7 +74,7 @@ pub(super) fn render_markdown(
 }
 
 #[cfg(not(feature = "rich-text"))]
-pub(super) fn render_markdown(
+pub(super) fn render_popover_text(
     _id: impl Into<ElementId>,
     markdown: impl Into<SharedString>,
     _: &mut Window,

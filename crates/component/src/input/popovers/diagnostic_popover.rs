@@ -8,7 +8,7 @@ use crate::{
     highlighter::DiagnosticEntry,
     input::{
         EditorState,
-        popovers::{Popover, render_markdown},
+        popovers::{Popover, render_popover_text},
     },
 };
 
@@ -49,7 +49,7 @@ impl Render for DiagnosticPopover {
             "diagnostic-popover",
             state,
             self.diagnostic.range.clone(),
-            move |window, cx| render_markdown("message", message.clone(), window, cx),
+            move |window, cx| render_popover_text("message", message.clone(), window, cx),
         )
         .px_1()
         .py_0p5()

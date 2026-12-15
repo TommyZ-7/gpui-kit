@@ -53,7 +53,7 @@ use crate::{
     ActiveTheme, IndexPath, Selectable, ThemeStyled as _, actions, h_flex,
     input::{
         self, EditorState,
-        popovers::{CaretAnchoredPopup, editor_popover, render_markdown},
+        popovers::{CaretAnchoredPopup, editor_popover, render_popover_text},
     },
     label::Label,
     list::{List, ListDelegate, ListEvent, ListState},
@@ -485,7 +485,7 @@ impl Render for CompletionMenu {
                                     .text_sm()
                                     .w(configured_max)
                                     .px_2()
-                                    .child(render_markdown("doc", doc, window, cx)),
+                                    .child(render_popover_text("doc", doc, window, cx)),
                             ),
                         )
                     })

@@ -136,9 +136,9 @@ anyhow.workspace = true
 gpui = { workspace = true, optional = true }
 gpui-fast = { workspace = true, optional = true }
 gpui_macros.workspace = true
-gpui-base = "=1.0.0"
+gpui-base = { version = "=1.0.0", default-features = false }
 gpui-component-macros = "=1.0.0"
-gpui-kit-assets = "=1.0.0"
+gpui-kit-assets = { version = "=1.0.0", default-features = false }
 notify.workspace = true
 ropey.workspace = true
 rust-i18n.workspace = true

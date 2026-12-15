@@ -13,8 +13,7 @@ use gpui::{
     Bounds, Context, DismissEvent, Edges, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement, IntoElement, KeyBinding, ParentElement, Pixels, Rems, Render, Role,
     ScrollHandle, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, anchored,
-    canvas, deferred, div,
-    prelude::FluentBuilder, px, rems,
+    canvas, deferred, div, prelude::FluentBuilder, px, rems,
 };
 use gpui::{
     ClickEvent, Half, MouseDownEvent, MouseMoveEvent, OwnedMenuItem, Point, Subscription, Task,
@@ -1019,6 +1018,7 @@ impl PopupMenu {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.clear_safe_triangle_in_chain(cx);
         cx.stop_propagation();
         window.prevent_default();
         self.selected_index = Some(ix);
@@ -1026,6 +1026,7 @@ impl PopupMenu {
     }
 
     fn confirm(&mut self, _: &Confirm, window: &mut Window, cx: &mut Context<Self>) {
+        self.clear_safe_triangle_in_chain(cx);
         self.activate(&ClickEvent::default(), window, cx);
     }
 
@@ -1138,13 +1139,53 @@ impl PopupMenu {
         self.defer_generation = self.defer_generation.wrapping_add(1);
     }
 
+    fn clear_safe_triangle(&mut self) {
+        self.cancel_deferred_hover();
+        self.pointer_previous = None;
+        self.pointer_last = None;
+    }
+
+    fn clear_safe_triangle_in_chain(&mut self, cx: &mut Context<Self>) {
+        self.clear_safe_triangle();
+        if let Some(parent) = self
+            .parent_menu
+            .as_ref()
+            .and_then(|parent| parent.upgrade())
+        {
+            parent.update(cx, |parent, cx| parent.clear_safe_triangle_in_chain(cx));
+        }
+    }
+
+    fn schedule_deferred_hover(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let generation = self.defer_generation.wrapping_add(1);
+        self.defer_generation = generation;
+        self.deferred_hover = Some(ix);
+        self.deferred_task = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(SAFE_TRIANGLE_GRACE).await;
+            _ = this.update_in(cx, |menu, window, cx| {
+                if menu.defer_generation != generation || menu.deferred_hover != Some(ix) {
+                    return;
+                }
+                menu.deferred_hover = None;
+                if menu
+                    .menu_items
+                    .get(ix)
+                    .is_some_and(PopupMenuItem::is_clickable)
+                {
+                    menu.select_hovered_item(ix, window, cx);
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
     fn select_hovered_item(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         // Pointing elsewhere closes the open submenu; take back the focus the
         // keyboard may have moved into it.
         if self.selected_index != Some(ix)
-            && self.active_submenu().is_some_and(|submenu| {
-                submenu.focus_handle(cx).contains_focused(window, cx)
-            })
+            && self
+                .active_submenu()
+                .is_some_and(|submenu| submenu.focus_handle(cx).contains_focused(window, cx))
         {
             self.focus_handle.focus(window, cx);
         }
@@ -1158,17 +1199,31 @@ impl PopupMenu {
         cx: &mut Context<Self>,
     ) {
         let cursor = event.position;
+        if self.parent_menu.is_some()
+            && let Some(parent) = self
+                .parent_menu
+                .as_ref()
+                .and_then(|parent| parent.upgrade())
+        {
+            // Entering a submenu clears the parent's deferred hover.
+            parent.update(cx, |parent, cx| parent.clear_safe_triangle_in_chain(cx));
+        }
         self.record_pointer_position(cursor);
 
         let Some(ix) = self.deferred_hover else {
             return;
         };
         if self.cursor_in_safe_triangle(cursor, cx) {
+            self.schedule_deferred_hover(ix, window, cx);
             return;
         }
 
         self.cancel_deferred_hover();
-        if self.menu_items.get(ix).is_some_and(PopupMenuItem::is_clickable) {
+        if self
+            .menu_items
+            .get(ix)
+            .is_some_and(PopupMenuItem::is_clickable)
+        {
             self.select_hovered_item(ix, window, cx);
             cx.notify();
         }
@@ -1188,7 +1243,7 @@ impl PopupMenu {
                 && self.active_submenu().is_some()
                 && self.cursor_in_safe_triangle(window.mouse_position(), cx);
             if defer {
-                self.deferred_hover = Some(ix);
+                self.schedule_deferred_hover(ix, window, cx);
             } else {
                 self.cancel_deferred_hover();
                 self.select_hovered_item(ix, window, cx);
@@ -1196,9 +1251,10 @@ impl PopupMenu {
         } else if hovered {
             // Pointing at a row that cannot be chosen leaves no row selected,
             // so Enter cannot activate a row the pointer has left.
-            if self.active_submenu().is_some_and(|submenu| {
-                submenu.focus_handle(cx).contains_focused(window, cx)
-            }) {
+            if self
+                .active_submenu()
+                .is_some_and(|submenu| submenu.focus_handle(cx).contains_focused(window, cx))
+            {
                 self.focus_handle.focus(window, cx);
             }
             self.selected_index = None;
@@ -1260,6 +1316,7 @@ impl PopupMenu {
     }
 
     fn select_up(&mut self, _: &SelectUp, _: &mut Window, cx: &mut Context<Self>) {
+        self.clear_safe_triangle_in_chain(cx);
         cx.stop_propagation();
         let ix = self.selected_index.unwrap_or(0);
 
@@ -1281,6 +1338,7 @@ impl PopupMenu {
     }
 
     fn select_down(&mut self, _: &SelectDown, _: &mut Window, cx: &mut Context<Self>) {
+        self.clear_safe_triangle_in_chain(cx);
         cx.stop_propagation();
         let Some(ix) = self.selected_index else {
             let first_clickable_ix = self.clickable_menu_items().next().map(|(ix, _)| ix);
@@ -1307,6 +1365,7 @@ impl PopupMenu {
     }
 
     fn select_left(&mut self, _: &SelectLeft, window: &mut Window, cx: &mut Context<Self>) {
+        self.clear_safe_triangle_in_chain(cx);
         let handled = if self.submenu_side(cx).is_right() {
             self._unselect_submenu(window, cx)
         } else {
@@ -1328,6 +1387,7 @@ impl PopupMenu {
     }
 
     fn select_right(&mut self, _: &SelectRight, window: &mut Window, cx: &mut Context<Self>) {
+        self.clear_safe_triangle_in_chain(cx);
         let handled = if self.submenu_side(cx).is_right() {
             self._select_submenu(window, cx)
         } else {
@@ -1414,6 +1474,7 @@ impl PopupMenu {
     ///
     /// The submenu is closed together with its parent, same as macOS menus.
     fn dismiss(&mut self, _: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
+        self.clear_safe_triangle_in_chain(cx);
         self.selected_index = None;
         cx.emit(DismissEvent);
 
@@ -2530,6 +2591,153 @@ mod tests {
                 "hover outside the safe triangle switches immediately"
             );
             assert!(menu.active_submenu().is_none());
+        });
+    }
+
+    fn advance_time(cx: &mut gpui::VisualTestContext, millis: u64) {
+        cx.executor().advance_clock(Duration::from_millis(millis));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+
+    #[gpui::test]
+    fn menu_safe_triangle_switches_after_stopping(cx: &mut gpui::TestAppContext) {
+        let (menu, _submenu, cx) = open_submenu(cx, 540.);
+        let row1 = parent_row_bounds(cx, &menu, 1);
+        move_mouse(cx, row1.center());
+
+        let row2 = parent_row_bounds(cx, &menu, 2);
+        let toward_submenu = point(row2.right() - px(30.), row2.center().y);
+        move_mouse(cx, toward_submenu);
+        assert_eq!(menu.read_with(cx, |menu, _| menu.selected_index), Some(1));
+
+        advance_time(cx, 300);
+        menu.read_with(cx, |menu, _| {
+            assert_eq!(
+                menu.selected_index,
+                Some(2),
+                "stopping inside the triangle switches after the 300ms grace"
+            );
+            assert!(menu.active_submenu().is_none());
+        });
+    }
+
+    #[gpui::test]
+    fn menu_safe_triangle_restarts_grace_on_movement(cx: &mut gpui::TestAppContext) {
+        let (menu, _submenu, cx) = open_submenu(cx, 540.);
+        let row1 = parent_row_bounds(cx, &menu, 1);
+        move_mouse(cx, row1.center());
+
+        let row2 = parent_row_bounds(cx, &menu, 2);
+        let first = point(row2.right() - px(30.), row2.center().y);
+        move_mouse(cx, first);
+        assert_eq!(menu.read_with(cx, |menu, _| menu.selected_index), Some(1));
+
+        advance_time(cx, 200);
+        let second = point(row2.right() - px(22.), row2.center().y + px(4.));
+        move_mouse(cx, second);
+        advance_time(cx, 200);
+        assert_eq!(
+            menu.read_with(cx, |menu, _| menu.selected_index),
+            Some(1),
+            "moving inside the triangle restarts the grace period"
+        );
+        advance_time(cx, 100);
+        assert_eq!(
+            menu.read_with(cx, |menu, _| menu.selected_index),
+            Some(2),
+            "the row switches once the pointer has stopped for 300ms"
+        );
+    }
+
+    #[gpui::test]
+    fn menu_safe_triangle_cleared_when_entering_submenu(cx: &mut gpui::TestAppContext) {
+        let (menu, submenu, cx) = open_submenu(cx, 540.);
+        let row1 = parent_row_bounds(cx, &menu, 1);
+        move_mouse(cx, row1.center());
+        let row2 = parent_row_bounds(cx, &menu, 2);
+        let toward_submenu = point(row2.right() - px(30.), row2.center().y);
+        move_mouse(cx, toward_submenu);
+        assert_eq!(menu.read_with(cx, |menu, _| menu.deferred_hover), Some(2));
+
+        let submenu_bounds = submenu.read_with(cx, |menu, _| menu.bounds);
+        move_mouse(
+            cx,
+            point(
+                submenu_bounds.left() + px(20.),
+                submenu_bounds.top() + px(16.),
+            ),
+        );
+        assert_eq!(menu.read_with(cx, |menu, _| menu.deferred_hover), None);
+        advance_time(cx, 300);
+        menu.read_with(cx, |menu, _| {
+            assert_eq!(menu.selected_index, Some(1));
+            assert!(menu.active_submenu().is_some());
+        });
+    }
+
+    #[gpui::test]
+    fn menu_safe_triangle_cleared_by_keyboard(cx: &mut gpui::TestAppContext) {
+        let (menu, _submenu, cx) = open_submenu(cx, 540.);
+        let row1 = parent_row_bounds(cx, &menu, 1);
+        move_mouse(cx, row1.center());
+        let row2 = parent_row_bounds(cx, &menu, 2);
+        let toward_submenu = point(row2.right() - px(30.), row2.center().y);
+        move_mouse(cx, toward_submenu);
+        assert_eq!(menu.read_with(cx, |menu, _| menu.deferred_hover), Some(2));
+
+        let focus = menu.read_with(cx, |menu, _| menu.focus_handle.clone());
+        cx.update(|window, cx| focus.focus(window, cx));
+        cx.dispatch_action(SelectUp);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(menu.read_with(cx, |menu, _| menu.selected_index), Some(0));
+        assert_eq!(menu.read_with(cx, |menu, _| menu.deferred_hover), None);
+
+        advance_time(cx, 300);
+        assert_eq!(
+            menu.read_with(cx, |menu, _| menu.selected_index),
+            Some(0),
+            "the cleared deferred row must not override the keyboard selection"
+        );
+    }
+
+    #[gpui::test]
+    fn menu_safe_triangle_cleared_by_click(cx: &mut gpui::TestAppContext) {
+        let (menu, _submenu, cx) = open_submenu(cx, 540.);
+        let row1 = parent_row_bounds(cx, &menu, 1);
+        move_mouse(cx, row1.center());
+        let row2 = parent_row_bounds(cx, &menu, 2);
+        let toward_submenu = point(row2.right() - px(30.), row2.center().y);
+        move_mouse(cx, toward_submenu);
+        assert_eq!(menu.read_with(cx, |menu, _| menu.deferred_hover), Some(2));
+
+        cx.simulate_click(row1.center(), Default::default());
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(menu.read_with(cx, |menu, _| menu.selected_index), Some(1));
+        assert_eq!(menu.read_with(cx, |menu, _| menu.deferred_hover), None);
+
+        advance_time(cx, 300);
+        assert_eq!(
+            menu.read_with(cx, |menu, _| menu.selected_index),
+            Some(1),
+            "the cleared deferred row must not override the clicked item"
+        );
+    }
+
+    #[gpui::test]
+    fn menu_safe_triangle_defers_diagonal_hover_on_the_left(cx: &mut gpui::TestAppContext) {
+        let (menu, submenu, cx) = open_submenu(cx, 430.);
+        assert_eq!(submenu.read_with(cx, |menu, _| menu.side), Side::Left);
+        let row1 = parent_row_bounds(cx, &menu, 1);
+        move_mouse(cx, row1.center());
+        let row2 = parent_row_bounds(cx, &menu, 2);
+        let toward_submenu = point(row2.left() + px(30.), row2.center().y);
+        move_mouse(cx, toward_submenu);
+
+        menu.read_with(cx, |menu, _| {
+            assert_eq!(menu.selected_index, Some(1));
+            assert!(menu.active_submenu().is_some());
         });
     }
 

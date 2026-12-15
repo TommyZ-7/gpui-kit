@@ -38,6 +38,14 @@ const SCROLL_TO_CHECKED_FRAMES: u8 = 4;
 /// menus, so this is the point at which a menu has to become one.
 const SCROLLABLE_ITEM_COUNT: usize = 20;
 
+/// How long a hovered row inside the safe triangle waits before replacing the
+/// open submenu's row.
+const SAFE_TRIANGLE_GRACE: Duration = Duration::from_millis(300);
+
+/// Extra vertical reach above and below a submenu's near edge in the safe
+/// triangle, so a short submenu still leaves room to move diagonally into it.
+const SAFE_TRIANGLE_PADDING: Pixels = px(16.);
+
 /// Opacity, vertical offset, and shadow strength for the menu's opening frame.
 ///
 /// The shadow ramps as `t^3` so a translucent surface does not reveal its own
@@ -1922,6 +1930,50 @@ fn side_of(bounds: Bounds<Pixels>, parent: Bounds<Pixels>) -> Side {
     }
 }
 
+/// Whether `cursor` is inside the safe triangle whose apex is the previous
+/// cursor position and whose base is the submenu's near edge, padded above and
+/// below. The base follows the side the submenu actually opened on, so left and
+/// right openings and vertically flipped bounds all use the same test.
+fn point_in_safe_triangle(
+    cursor: Point<Pixels>,
+    apex: Point<Pixels>,
+    submenu_bounds: Bounds<Pixels>,
+    side: Side,
+) -> bool {
+    let edge_x = match side {
+        Side::Left => submenu_bounds.right(),
+        Side::Right => submenu_bounds.left(),
+    };
+    let top = Point {
+        x: edge_x,
+        y: submenu_bounds.top() - SAFE_TRIANGLE_PADDING,
+    };
+    let bottom = Point {
+        x: edge_x,
+        y: submenu_bounds.bottom() + SAFE_TRIANGLE_PADDING,
+    };
+    point_in_triangle(cursor, apex, top, bottom)
+}
+
+fn point_in_triangle(
+    point: Point<Pixels>,
+    a: Point<Pixels>,
+    b: Point<Pixels>,
+    c: Point<Pixels>,
+) -> bool {
+    let cross = |p: Point<Pixels>, q: Point<Pixels>, origin: Point<Pixels>| {
+        let p = p - origin;
+        let q = q - origin;
+        f32::from(p.x) * f32::from(q.y) - f32::from(q.x) * f32::from(p.y)
+    };
+    let d1 = cross(point, a, b);
+    let d2 = cross(point, b, c);
+    let d3 = cross(point, c, a);
+    let has_negative = d1 < 0. || d2 < 0. || d3 < 0.;
+    let has_positive = d1 > 0. || d2 > 0. || d3 > 0.;
+    !(has_negative && has_positive)
+}
+
 /// An item's icon at the size it was given, or the menu's small one.
 fn item_icon(icon: Icon) -> Icon {
     if icon.has_size() { icon } else { icon.xsmall() }
@@ -2625,5 +2677,60 @@ mod tests {
         let expected = Some((Duration::from_millis(120), px(4.)));
         assert_eq!(parent_animation, expected);
         assert_eq!(submenu_animation, expected);
+    }
+
+    #[test]
+    fn safe_triangle_defers_inside_and_rejects_outside() {
+        use gpui::{point, size};
+
+        let submenu = Bounds::new(point(px(300.), px(100.)), size(px(120.), px(120.)));
+        let apex = point(px(220.), px(110.));
+        assert!(point_in_safe_triangle(
+            point(px(260.), px(150.)),
+            apex,
+            submenu,
+            Side::Right
+        ));
+        assert!(!point_in_safe_triangle(
+            point(px(220.), px(160.)),
+            apex,
+            submenu,
+            Side::Right
+        ));
+    }
+
+    #[test]
+    fn safe_triangle_pads_short_submenus_and_works_on_the_left_and_flipped() {
+        use gpui::{point, size};
+
+        let short = Bounds::new(point(px(300.), px(100.)), size(px(120.), px(26.)));
+        let apex = point(px(220.), px(110.));
+        assert!(point_in_safe_triangle(
+            point(px(280.), px(105.)),
+            apex,
+            short,
+            Side::Right
+        ));
+        assert!(point_in_safe_triangle(
+            point(px(280.), px(132.)),
+            apex,
+            short,
+            Side::Right
+        ));
+
+        let flipped_left = Bounds::new(point(px(100.), px(-40.)), size(px(120.), px(26.)));
+        let apex = point(px(280.), px(-30.));
+        assert!(point_in_safe_triangle(
+            point(px(240.), px(-10.)),
+            apex,
+            flipped_left,
+            Side::Left
+        ));
+        assert!(!point_in_safe_triangle(
+            point(px(260.), px(-80.)),
+            apex,
+            flipped_left,
+            Side::Left
+        ));
     }
 }

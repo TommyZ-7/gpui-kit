@@ -9,6 +9,7 @@ use web_time::Instant;
 
 use gpui::{App, Bounds, Entity, Global, OwnedMenu, Pixels, Point};
 
+#[cfg(feature = "rich-text")]
 use crate::text::TextViewState;
 
 /// Holds the deferred interaction context open for as long as it is alive.
@@ -26,6 +27,7 @@ pub struct GlobalState {
     /// The text views being prepainted or painted, innermost last. Kept
     /// apart from what views read of this global: pushing and popping as
     /// they draw is not a change of it.
+    #[cfg(feature = "rich-text")]
     text_view_state_stack: RefCell<Vec<Entity<TextViewState>>>,
     /// The table cells being prepainted or painted, innermost last.
     table_cell_stack: RefCell<Vec<Bounds<Pixels>>>,
@@ -42,6 +44,7 @@ impl GlobalState {
             app_menus: Vec::new(),
             deferred_popovers: Vec::new(),
             suppress_text_selection: false,
+            #[cfg(feature = "rich-text")]
             text_view_state_stack: RefCell::new(Vec::new()),
             table_cell_stack: RefCell::new(Vec::new()),
             last_touch: None,
@@ -100,14 +103,17 @@ impl GlobalState {
         cx.global_mut::<Self>()
     }
 
+    #[cfg(feature = "rich-text")]
     pub(crate) fn text_view_state(&self) -> Option<Entity<TextViewState>> {
         self.text_view_state_stack.borrow().last().cloned()
     }
 
+    #[cfg(feature = "rich-text")]
     pub(crate) fn push_text_view_state(&self, state: Entity<TextViewState>) {
         self.text_view_state_stack.borrow_mut().push(state);
     }
 
+    #[cfg(feature = "rich-text")]
     pub(crate) fn pop_text_view_state(&self) {
         self.text_view_state_stack.borrow_mut().pop();
     }

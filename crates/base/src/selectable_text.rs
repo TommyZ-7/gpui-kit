@@ -7,8 +7,10 @@ use gpui::{
 };
 
 use crate::{
-    TextSelectionHandle, TextSelectionRegistration, TextSelectionRun, text::RevealHandlerFn,
+    TextSelectionHandle, TextSelectionRegistration, TextSelectionRun,
 };
+
+pub(crate) type RevealHandlerFn = dyn Fn(Bounds<Pixels>, &mut Window, &mut App);
 
 /// Plain text that participates in the window-scoped [`TextSelection`](crate::TextSelection).
 ///

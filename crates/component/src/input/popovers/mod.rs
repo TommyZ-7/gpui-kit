@@ -11,15 +11,21 @@ pub(crate) use diagnostic_popover::*;
 pub(crate) use hover_popover::*;
 
 use gpui::{
-    App, Div, ElementId, InteractiveElement as _, SharedString, Stateful, StyleRefinement,
-    Styled as _, Window, div, rems,
+    App, Div, ElementId, InteractiveElement as _, SharedString, Stateful, Styled as _, Window,
+    div,
 };
+#[cfg(not(feature = "rich-text"))]
+use gpui::{IntoElement as _, ParentElement as _};
+#[cfg(feature = "rich-text")]
+use gpui::{StyleRefinement, rems};
 
-use crate::{
-    ActiveTheme, ThemeStyled as _,
-    text::{TextView, TextViewStyle},
-};
+#[cfg(feature = "rich-text")]
+use crate::ActiveTheme;
+use crate::ThemeStyled as _;
+#[cfg(feature = "rich-text")]
+use crate::text::{TextView, TextViewStyle};
 
+#[cfg(feature = "rich-text")]
 pub(super) fn render_markdown(
     id: impl Into<ElementId>,
     markdown: impl Into<SharedString>,
@@ -65,6 +71,16 @@ pub(super) fn render_markdown(
             }
         })
         .selectable(true)
+}
+
+#[cfg(not(feature = "rich-text"))]
+pub(super) fn render_markdown(
+    _id: impl Into<ElementId>,
+    markdown: impl Into<SharedString>,
+    _: &mut Window,
+    _: &mut App,
+) -> gpui::AnyElement {
+    div().child(markdown.into()).into_any_element()
 }
 
 pub(super) fn editor_popover(id: impl Into<ElementId>, cx: &App) -> Stateful<Div> {

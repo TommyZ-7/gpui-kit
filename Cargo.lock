@@ -3800,7 +3800,7 @@ dependencies = [
  "data-url",
  "futures",
  "gpui",
- "gpui-base 1.0.0",
+ "gpui-base",
  "gpui-fast",
  "gpui-fast-platform",
  "gpui-pre-macros",
@@ -3837,56 +3837,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "gpui-base"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4c7a05a747520b5773fdb405b8b22aec17148831864905274dae850125d58783"
-dependencies = [
- "aho-corasick",
- "anyhow",
- "ashpd 0.13.13",
- "async-channel",
- "data-url",
- "futures",
- "gpui",
- "gpui-fast",
- "gpui-pre-macros",
- "gpui_sum_tree",
- "html5ever 0.27.0",
- "image",
- "itertools 0.14.0",
- "jiff 1.0.0",
- "lsp-types 0.97.0",
- "markdown",
- "markup5ever_rcdom",
- "num-traits",
- "objc2 0.6.4",
- "objc2-app-kit 0.3.2",
- "objc2-foundation 0.3.2",
- "raw-window-handle",
- "regex",
- "ropey",
- "rust_decimal",
- "schemars",
- "serde",
- "serde_json",
- "smallvec",
- "smol",
- "sys-locale",
- "tracing",
- "unicode-bidi",
- "unicode-linebreak",
- "unicode-segmentation",
- "web-time",
- "windows 0.62.2",
-]
-
-[[package]]
 name = "gpui-base-examples"
 version = "1.0.0"
 dependencies = [
  "gpui",
- "gpui-base 1.0.0",
+ "gpui-base",
  "gpui-fast",
  "gpui-fast-platform",
  "gpui-kit-native-http",
@@ -3902,7 +3857,7 @@ dependencies = [
  "console_error_panic_hook",
  "console_log",
  "gpui",
- "gpui-base 1.0.0",
+ "gpui-base",
  "gpui-fast",
  "gpui-fast-platform",
  "gpui_platform",
@@ -3923,7 +3878,7 @@ dependencies = [
  "cpal",
  "enum-iterator",
  "gpui",
- "gpui-base 1.0.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "gpui-base",
  "gpui-component",
  "gpui-component-macros 1.0.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "gpui-fast",
@@ -4472,7 +4427,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "gpui",
- "gpui-base 1.0.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "gpui-base",
  "gpui-component",
  "gpui-fast",
  "gpui-fast-platform",
@@ -4563,7 +4518,7 @@ dependencies = [
  "flate2",
  "fs2",
  "gpui",
- "gpui-base 1.0.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "gpui-base",
  "gpui-component",
  "gpui-fast",
  "gpui-fast-platform",

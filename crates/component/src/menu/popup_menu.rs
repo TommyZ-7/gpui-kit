@@ -16,7 +16,9 @@ use gpui::{
     canvas, deferred, div,
     prelude::FluentBuilder, px, rems,
 };
-use gpui::{ClickEvent, Half, MouseDownEvent, OwnedMenuItem, Point, Subscription};
+use gpui::{
+    ClickEvent, Half, MouseDownEvent, MouseMoveEvent, OwnedMenuItem, Point, Subscription, Task,
+};
 use gpui_base::{LayoutDirection, LogicalStyledExt as _, TestSupportExt as _};
 
 use std::collections::HashSet;
@@ -427,6 +429,15 @@ pub struct PopupMenu {
     /// submenu cannot collide.
     animation_id: u64,
 
+    /// The pointer position before and at the latest recorded mouse move.
+    pointer_previous: Option<Point<Pixels>>,
+    pointer_last: Option<Point<Pixels>>,
+    /// Row whose hover is held back while the pointer moves through the safe
+    /// triangle toward the active submenu.
+    deferred_hover: Option<usize>,
+    deferred_task: Option<Task<()>>,
+    defer_generation: u64,
+
     _subscriptions: Vec<Subscription>,
 }
 
@@ -461,6 +472,11 @@ impl PopupMenu {
             priority: gpui_base::POPUP_PRIORITY,
             open_animation: None,
             animation_id: NEXT_ANIMATION_ID.fetch_add(1, Ordering::Relaxed),
+            pointer_previous: None,
+            pointer_last: None,
+            deferred_hover: None,
+            deferred_task: None,
+            defer_generation: 0,
             _subscriptions: vec![],
         }
     }
@@ -1082,6 +1098,126 @@ impl PopupMenu {
         }
     }
 
+    fn record_pointer_position(&mut self, position: Point<Pixels>) {
+        if self.pointer_last == Some(position) {
+            return;
+        }
+        self.pointer_previous = self.pointer_last;
+        self.pointer_last = Some(position);
+    }
+
+    /// The cursor position from the previous mouse move. Whichever listener
+    /// runs first on a move, the hover handler and the surface move handler
+    /// both resolve the same previous point.
+    fn pointer_apex(&self, current: Point<Pixels>) -> Option<Point<Pixels>> {
+        if self.pointer_last == Some(current) {
+            self.pointer_previous
+        } else {
+            self.pointer_last
+        }
+    }
+
+    fn cursor_in_safe_triangle(&self, cursor: Point<Pixels>, cx: &App) -> bool {
+        let Some(submenu) = self.active_submenu() else {
+            return false;
+        };
+        let bounds = submenu.read(cx).bounds;
+        if bounds.size.width <= px(0.) || bounds.size.height <= px(0.) {
+            return false;
+        }
+        let Some(apex) = self.pointer_apex(cursor) else {
+            return false;
+        };
+        let side = side_of(bounds, self.bounds);
+        point_in_safe_triangle(cursor, apex, bounds, side)
+    }
+
+    fn cancel_deferred_hover(&mut self) {
+        self.deferred_hover = None;
+        self.deferred_task = None;
+        self.defer_generation = self.defer_generation.wrapping_add(1);
+    }
+
+    fn select_hovered_item(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        // Pointing elsewhere closes the open submenu; take back the focus the
+        // keyboard may have moved into it.
+        if self.selected_index != Some(ix)
+            && self.active_submenu().is_some_and(|submenu| {
+                submenu.focus_handle(cx).contains_focused(window, cx)
+            })
+        {
+            self.focus_handle.focus(window, cx);
+        }
+        self.selected_index = Some(ix);
+    }
+
+    fn on_surface_mouse_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let cursor = event.position;
+        self.record_pointer_position(cursor);
+
+        let Some(ix) = self.deferred_hover else {
+            return;
+        };
+        if self.cursor_in_safe_triangle(cursor, cx) {
+            return;
+        }
+
+        self.cancel_deferred_hover();
+        if self.menu_items.get(ix).is_some_and(PopupMenuItem::is_clickable) {
+            self.select_hovered_item(ix, window, cx);
+            cx.notify();
+        }
+    }
+
+    fn hover_item(
+        &mut self,
+        ix: usize,
+        clickable: bool,
+        is_submenu: bool,
+        hovered: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if hovered && clickable {
+            let defer = self.selected_index != Some(ix)
+                && self.active_submenu().is_some()
+                && self.cursor_in_safe_triangle(window.mouse_position(), cx);
+            if defer {
+                self.deferred_hover = Some(ix);
+            } else {
+                self.cancel_deferred_hover();
+                self.select_hovered_item(ix, window, cx);
+            }
+        } else if hovered {
+            // Pointing at a row that cannot be chosen leaves no row selected,
+            // so Enter cannot activate a row the pointer has left.
+            if self.active_submenu().is_some_and(|submenu| {
+                submenu.focus_handle(cx).contains_focused(window, cx)
+            }) {
+                self.focus_handle.focus(window, cx);
+            }
+            self.selected_index = None;
+        } else {
+            if self.deferred_hover == Some(ix) {
+                self.cancel_deferred_hover();
+            }
+            if !is_submenu
+                && self.selected_index == Some(ix)
+                // A key press ends hover under a still pointer; keep the
+                // highlight so the next arrow key moves on from this item.
+                && !window.last_input_was_keyboard()
+            {
+                self.selected_index = None;
+            }
+        }
+        cx.notify();
+    }
+
     /// Scroll a scrollable menu once, as it opens, so its checked item is the
     /// first one in view, the way a native picker opens on its current value.
     ///
@@ -1437,38 +1573,7 @@ impl PopupMenu {
             .on_hover(cx.listener(move |this, hovered, window, cx| {
                 // A disabled row is not an interaction target: selecting it
                 // would open its submenu and let the arrow keys enter it.
-                if *hovered && clickable {
-                    // Pointing elsewhere closes the open submenu; take back
-                    // the focus the keyboard may have moved into it.
-                    if this.selected_index != Some(ix)
-                        && this.active_submenu().is_some_and(|submenu| {
-                            submenu.focus_handle(cx).contains_focused(window, cx)
-                        })
-                    {
-                        this.focus_handle.focus(window, cx);
-                    }
-                    this.selected_index = Some(ix);
-                } else if *hovered {
-                    // Pointing at a row that cannot be chosen leaves no row
-                    // selected, so Enter cannot activate a row the pointer
-                    // has left.
-                    if this.active_submenu().is_some_and(|submenu| {
-                        submenu.focus_handle(cx).contains_focused(window, cx)
-                    }) {
-                        this.focus_handle.focus(window, cx);
-                    }
-                    this.selected_index = None;
-                } else if !is_submenu
-                    && this.selected_index == Some(ix)
-                    // A key press ends hover under a still pointer; keep the
-                    // highlight so the next arrow key moves on from this item.
-                    && !window.last_input_was_keyboard()
-                {
-                    // TODO: Better handle the submenu unselection when hover out
-                    this.selected_index = None;
-                }
-
-                cx.notify();
+                this.hover_item(ix, clickable, is_submenu, *hovered, window, cx);
             }))
             .when_some(item.a11y_label(), |this, label| this.aria_label(label))
             .checked(
@@ -1822,6 +1927,7 @@ impl Render for PopupMenu {
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::dismiss))
             .on_mouse_down_out(cx.listener(Self::on_mouse_down_out))
+            .on_mouse_move(cx.listener(Self::on_surface_mouse_move))
             .popover_style(cx)
             .text_color(cx.theme().popover_foreground)
             .relative()
@@ -1982,7 +2088,7 @@ fn item_icon(icon: Icon) -> Icon {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::actions;
+    use gpui::{actions, point};
 
     actions!(popup_menu_test, [CheckItem]);
     actions!(
@@ -2242,7 +2348,11 @@ mod tests {
                                 .item(PopupMenuItem::new("About"))
                                 .submenu("Settings", window, cx, |menu, _, _| {
                                     menu.item(PopupMenuItem::new("Info"))
+                                        .item(PopupMenuItem::new("More"))
+                                        .item(PopupMenuItem::new("Last"))
                                 })
+                                .item(PopupMenuItem::new("After"))
+                                .item(PopupMenuItem::new("End"))
                         });
                         cx.new(|_| MenuHost { menu, shown: false })
                     }
@@ -2350,6 +2460,77 @@ mod tests {
         let left = Bounds::new(point(px(-32.), px(46.)), size(px(128.), px(134.)));
         assert_eq!(side_of(right, parent), Side::Right);
         assert_eq!(side_of(left, parent), Side::Left);
+    }
+
+    fn parent_row_bounds(
+        cx: &mut gpui::VisualTestContext,
+        menu: &Entity<PopupMenu>,
+        ix: usize,
+    ) -> Bounds<Pixels> {
+        use gpui::ElementId;
+
+        let parent = menu.read_with(cx, |menu, _| menu.bounds);
+        cx.update(|window, _| {
+            gpui_base::test_support::find_all(window, &[], &ElementId::from(ix))
+                .into_iter()
+                .map(|entry| entry.bounds())
+                .find(|bounds| {
+                    bounds.left() >= parent.left()
+                        && bounds.right() <= parent.right()
+                        && bounds.top() >= parent.top()
+                        && bounds.bottom() <= parent.bottom()
+                })
+                .unwrap_or_else(|| panic!("missing parent row {ix} inside {parent:?}"))
+        })
+    }
+
+    fn move_mouse(cx: &mut gpui::VisualTestContext, position: Point<Pixels>) {
+        cx.simulate_mouse_move(position, None, Default::default());
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+
+    #[gpui::test]
+    fn menu_safe_triangle_defers_diagonal_hover(cx: &mut gpui::TestAppContext) {
+        let (menu, _submenu, cx) = open_submenu(cx, 540.);
+        let row1 = parent_row_bounds(cx, &menu, 1);
+        move_mouse(cx, row1.center());
+
+        let row2 = parent_row_bounds(cx, &menu, 2);
+        let toward_submenu = point(row2.right() - px(30.), row2.center().y);
+        move_mouse(cx, toward_submenu);
+
+        menu.read_with(cx, |menu, _| {
+            assert_eq!(
+                menu.selected_index,
+                Some(1),
+                "hover inside the safe triangle must not replace the submenu row"
+            );
+            assert!(
+                menu.active_submenu().is_some(),
+                "the submenu stays open while the pointer moves inside the triangle"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn menu_safe_triangle_switches_immediately_outside(cx: &mut gpui::TestAppContext) {
+        let (menu, _submenu, cx) = open_submenu(cx, 540.);
+        let row1 = parent_row_bounds(cx, &menu, 1);
+        move_mouse(cx, row1.center());
+
+        let row2 = parent_row_bounds(cx, &menu, 2);
+        let straight_down = point(row2.left() + px(10.), row2.center().y);
+        move_mouse(cx, straight_down);
+
+        menu.read_with(cx, |menu, _| {
+            assert_eq!(
+                menu.selected_index,
+                Some(2),
+                "hover outside the safe triangle switches immediately"
+            );
+            assert!(menu.active_submenu().is_none());
+        });
     }
 
     #[gpui::test]
